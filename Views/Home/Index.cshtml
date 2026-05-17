@@ -1,0 +1,77 @@
+@using Microsoft.Extensions.Configuration;
+@inject IConfiguration Configuration
+
+@{
+    ViewData["Title"] = "Home Page";
+    var idpClaim = User.Claims.FirstOrDefault(c => c.Type == "http://schemas.microsoft.com/identity/claims/identityprovider");
+    var idpValue = idpClaim?.Value ?? "Unknown";
+}
+
+<div class="text-center">
+    <h1 class="display-4">Federated SSO Example Application</h1>
+    <p class="lead">An example application integrated with Auth0 and multiple external Identity Providers, including Anywhere Okta and Compass Okta</p>
+</div>
+
+<div class="row justify-content-center mt-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-body text-center">
+                @if (User.Identity?.IsAuthenticated == true)
+                {
+                    <h5 class="card-title">Welcome, @User.Identity.Name!</h5>
+                    <p class="card-text">You are logged in. Click below to view your claims.</p>
+                    <a asp-controller="Account" asp-action="Claims" class="btn btn-primary btn-lg">
+                        View My Claims
+                    </a>
+                    <a asp-controller="Account" asp-action="Logout" class="btn btn-outline-danger btn-lg ms-2">
+                        Logout
+                    </a>
+                }
+                else
+                {
+                    <h5 class="card-title">Welcome!</h5>
+                    <p class="card-text">Please log in to view your claims from Auth0.</p>
+                    <a asp-controller="Account" asp-action="Login" class="btn btn-primary btn-lg">
+                        Login with Auth0
+                    </a>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (User.Identity?.IsAuthenticated == true)
+{
+    <div class="row justify-content-center mt-4">
+        <div class="col-md-6">
+            <div class="card border-secondary">
+                <div class="card-body text-center">
+                    <h5 class="card-title">SSO Applications</h5>
+                    <p class="card-text">Access your SSO-enabled applications.</p>
+                    @{
+                        var ssoApplicationsSection = Configuration.GetSection("SSOApplications");
+                        var hasApps = false;
+                        foreach (var app in ssoApplicationsSection.GetChildren())
+                        {
+                            var appName = app.Key;
+                            var idpUrlSection = app.GetSection(idpValue);
+                            
+                            if (idpUrlSection.Exists())
+                            {
+                                hasApps = true;
+                                var ssoUrl = idpUrlSection.Value;
+                                <a href="@ssoUrl" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary me-2 mb-2">
+                                    @appName
+                                </a>
+                            }
+                        }
+                        if (!hasApps)
+                        {
+                            <p class="text-muted">No SSO applications configured for your IDP.</p>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
