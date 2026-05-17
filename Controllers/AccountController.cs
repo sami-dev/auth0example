@@ -54,4 +54,16 @@ public class AccountController : Controller
     {
         return View();
     }
+
+    [Authorize]
+    public async Task<IActionResult> Tokens()
+    {
+        var idToken = await HttpContext.GetTokenAsync("id_token");
+        var accessToken = await HttpContext.GetTokenAsync("access_token");
+
+        ViewData["IdToken"] = idToken;
+        ViewData["AccessToken"] = accessToken;
+
+        return View();
+    }
 }

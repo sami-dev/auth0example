@@ -1,0 +1,76 @@
+@{
+    ViewData["Title"] = "Tokens";
+    var idToken = ViewData["IdToken"] as string;
+    var accessToken = ViewData["AccessToken"] as string;
+}
+
+<div class="text-center">
+    <h1 class="display-4">Tokens</h1>
+    <p class="lead">ID Token and Access Token received from Auth0.</p>
+</div>
+
+<div class="row justify-content-center">
+    <div class="col-md-10">
+
+        <div class="card mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">ID Token</h5>
+                @if (!string.IsNullOrEmpty(idToken))
+                {
+                    <a href="https://jwt.io/#debugger-io?token=@Uri.EscapeDataString(idToken)"
+                       target="_blank" rel="noopener noreferrer"
+                       class="btn btn-sm btn-outline-primary">
+                        Decode on jwt.io &#8599;
+                    </a>
+                }
+            </div>
+            <div class="card-body">
+                @if (!string.IsNullOrEmpty(idToken))
+                {
+                    <pre class="bg-light p-3 rounded" style="white-space:pre-wrap;word-break:break-all;font-size:.8rem;">@idToken</pre>
+                }
+                else
+                {
+                    <p class="text-muted mb-0">No ID token available.</p>
+                }
+            </div>
+        </div>
+
+        <div class="card mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">Access Token</h5>
+                @if (!string.IsNullOrEmpty(accessToken))
+                {
+                    <a href="https://jwt.io/#debugger-io?token=@Uri.EscapeDataString(accessToken)"
+                       target="_blank" rel="noopener noreferrer"
+                       class="btn btn-sm btn-outline-primary">
+                        Decode on jwt.io &#8599;
+                    </a>
+                }
+            </div>
+            <div class="card-body">
+                @if (!string.IsNullOrEmpty(accessToken))
+                {
+                    <pre class="bg-light p-3 rounded" style="white-space:pre-wrap;word-break:break-all;font-size:.8rem;">@accessToken</pre>
+                }
+                else
+                {
+                    <p class="text-muted mb-0">No access token available.</p>
+                }
+            </div>
+        </div>
+
+        <div class="mt-2">
+            <a asp-controller="Account" asp-action="Claims" class="btn btn-secondary">
+                View Claims
+            </a>
+            <a asp-controller="Account" asp-action="Logout" class="btn btn-danger ms-2">
+                Logout
+            </a>
+            <a asp-controller="Home" asp-action="Index" class="btn btn-outline-secondary ms-2">
+                Back to Home
+            </a>
+        </div>
+
+    </div>
+</div>
