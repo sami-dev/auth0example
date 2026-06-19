@@ -1,6 +1,7 @@
 ## .NET
 bin/
 obj/
+.data-protection-keys/
 *.user
 *.suo
 *.userosscache

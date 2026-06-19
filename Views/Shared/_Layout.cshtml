@@ -1,3 +1,4 @@
+@inject Auth0Example.Services.IAccountSwitcherService AccountSwitcher
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -36,11 +37,104 @@
                     <ul class="navbar-nav">
                         @if (User.Identity?.IsAuthenticated == true)
                         {
-                            <li class="nav-item">
-                                <span class="nav-link text-dark">Hello, @User.Identity.Name!</span>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link text-danger" asp-area="" asp-controller="Account" asp-action="Logout">Logout</a>
+                            var activeId = AccountSwitcher.GetActiveUserId(Context);
+                            var allAccounts = AccountSwitcher.GetAllAccounts(Context);
+                            var activeAccount = allAccounts.FirstOrDefault(a => a.UserId == activeId);
+                            var otherAccounts = allAccounts
+                                .Where(a => a.UserId != activeId)
+                                .OrderByDescending(a => a.AddedAt)
+                                .ToList();
+
+                            <li class="nav-item dropdown">
+                                <a class="nav-link dropdown-toggle d-flex align-items-center gap-2"
+                                   href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                    @if (!string.IsNullOrEmpty(activeAccount?.Picture))
+                                    {
+                                        <img src="@activeAccount.Picture" class="account-avatar" alt="avatar" />
+                                    }
+                                    else
+                                    {
+                                        var initial = activeAccount?.Name?.Length > 0
+                                            ? activeAccount.Name[0].ToString().ToUpperInvariant()
+                                            : "?";
+                                        <span class="account-avatar account-avatar-initials">@initial</span>
+                                    }
+                                    <span class="d-none d-md-inline">@User.Identity.Name</span>
+                                </a>
+                                <ul class="dropdown-menu dropdown-menu-end account-switcher-menu">
+
+                                    @* Active account header *@
+                                    <li class="px-3 py-2 border-bottom">
+                                        <div class="d-flex align-items-center gap-2">
+                                            @if (!string.IsNullOrEmpty(activeAccount?.Picture))
+                                            {
+                                                <img src="@activeAccount.Picture" class="account-avatar" alt="avatar" />
+                                            }
+                                            else
+                                            {
+                                                var initial = activeAccount?.Name?.Length > 0
+                                                    ? activeAccount.Name[0].ToString().ToUpperInvariant()
+                                                    : "?";
+                                                <span class="account-avatar account-avatar-initials">@initial</span>
+                                            }
+                                            <div class="flex-grow-1 overflow-hidden">
+                                                <div class="fw-semibold small text-truncate">@activeAccount?.Name</div>
+                                                <div class="text-muted small text-truncate">@activeAccount?.Email</div>
+                                            </div>
+                                            <span class="text-success ms-1" title="Active account">&#10003;</span>
+                                        </div>
+                                    </li>
+
+                                    @foreach (var acct in otherAccounts)
+                                    {
+                                        <li class="px-3 py-2 border-bottom">
+                                            <div class="d-flex align-items-center gap-2">
+                                                @if (!string.IsNullOrEmpty(acct.Picture))
+                                                {
+                                                    <img src="@acct.Picture" class="account-avatar" alt="avatar" />
+                                                }
+                                                else
+                                                {
+                                                    var initial = acct.Name?.Length > 0
+                                                        ? acct.Name[0].ToString().ToUpperInvariant()
+                                                        : "?";
+                                                    <span class="account-avatar account-avatar-initials">@initial</span>
+                                                }
+                                                <div class="flex-grow-1 overflow-hidden">
+                                                    <div class="small text-truncate">@acct.Name</div>
+                                                    <div class="text-muted small text-truncate">@acct.Email</div>
+                                                </div>
+                                                <div class="d-flex gap-1 ms-1">
+                                                    <a asp-controller="Account" asp-action="SwitchAccount"
+                                                       asp-route-userId="@acct.UserId"
+                                                       class="btn btn-sm btn-outline-secondary">Switch</a>
+                                                    <form asp-controller="Account" asp-action="RemoveAccount"
+                                                          method="post" class="d-inline" asp-antiforgery="true">
+                                                        <input type="hidden" name="userId" value="@acct.UserId" />
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                                                title="Remove account">&#x2715;</button>
+                                                    </form>
+                                                </div>
+                                            </div>
+                                        </li>
+                                    }
+
+                                    @if (allAccounts.Count < 5)
+                                    {
+                                        <li>
+                                            <a class="dropdown-item" asp-controller="Account" asp-action="AddAccount">
+                                                + Add another account
+                                            </a>
+                                        </li>
+                                    }
+                                    <li><hr class="dropdown-divider" /></li>
+                                    <li>
+                                        <a class="dropdown-item text-danger" asp-controller="Account" asp-action="Logout">
+                                            Sign out
+                                        </a>
+                                    </li>
+
+                                </ul>
                             </li>
                         }
                         else
