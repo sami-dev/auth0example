@@ -32,13 +32,17 @@ public class AccountController : Controller
 
     // Switches the active session to a stored account by reading its saved id_token,
     // reconstructing the ClaimsPrincipal, and calling SignInAsync.
+    // When called via fetch (X-Requested-With: XMLHttpRequest) returns 200/error so
+    // the JS can broadcast ACCOUNT_SWITCHED before navigating; otherwise redirects.
     [Authorize]
     [HttpGet]
     public async Task<IActionResult> SwitchAccount(string personId)
     {
+        bool isAjax = Request.Headers["X-Requested-With"] == "XMLHttpRequest";
+
         var tokens = _cookies.ReadAccountTokens(HttpContext, personId);
         if (tokens is null)
-            return RedirectToAction("Index", "Home");
+            return isAjax ? BadRequest("No stored token for this account.") : RedirectToAction("Index", "Home");
 
         // Parse the stored id_token to reconstruct claims without re-validating
         // (the token was already validated by Auth0 at login time).
@@ -62,7 +66,7 @@ public class AccountController : Controller
         // Mark this account as current in the registry (clears iscurrent on all others).
         _cookies.SetCurrentAccount(HttpContext, personId);
 
-        return RedirectToAction("Index", "Home");
+        return isAjax ? Ok() : RedirectToAction("Index", "Home");
     }
 
     // Removes a stored account. If it was the active account, auto-switches to

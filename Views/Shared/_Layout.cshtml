@@ -105,9 +105,11 @@
                                                     <div class="text-muted small text-truncate">@acct.Email</div>
                                                 </div>
                                                 <div class="d-flex gap-1 ms-1">
-                                                    <a asp-controller="Account" asp-action="SwitchAccount"
-                                                       asp-route-personId="@acct.PersonId"
-                                                       class="btn btn-sm btn-outline-secondary">Switch</a>
+                                                    <button type="button"
+                                                            class="btn btn-sm btn-outline-secondary"
+                                                            data-switch-pid="@acct.PersonId"
+                                                            data-switch-name="@acct.Name"
+                                                            data-switch-email="@acct.Email">Switch</button>
                                                     <form asp-controller="Account" asp-action="RemoveAccount"
                                                           method="post" class="d-inline" asp-antiforgery="true">
                                                         <input type="hidden" name="personId" value="@acct.PersonId" />
@@ -159,9 +161,38 @@
             &copy; 2026 - Auth0Example - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
         </div>
     </footer>
+    @* Toast shown on non-initiating tabs when an account switch happens elsewhere *@
+    <div class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index:1100">
+        <div id="accountSwitchToast" class="toast" role="alert" aria-atomic="true"
+             data-bs-autohide="false">
+            <div class="toast-header bg-primary text-white">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor"
+                     class="me-2 flex-shrink-0" viewBox="0 0 16 16">
+                    <path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>
+                    <path fill-rule="evenodd" d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zm8-7a7 7 0 0 0-5.468
+                        11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1z"/>
+                </svg>
+                <strong class="me-auto">Account Switched</strong>
+                <button type="button" class="btn-close btn-close-white ms-2"
+                        data-bs-dismiss="toast" aria-label="Close"></button>
+            </div>
+            <div class="toast-body">
+                <p class="mb-2" id="accountSwitchToastMessage"></p>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="text-muted small">
+                        Reloading in <strong id="accountSwitchCountdown">20</strong>s
+                    </span>
+                    <button type="button" id="accountSwitchOkBtn"
+                            class="btn btn-primary btn-sm ms-auto">Reload Now</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
+    <script src="~/js/account-switcher.js" asp-append-version="true"></script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>
