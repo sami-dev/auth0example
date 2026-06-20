@@ -1,4 +1,4 @@
-@inject Auth0Example.Services.IAccountSwitcherService AccountSwitcher
+@inject Auth0Example.Services.IAccountCookieService CookieService
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -32,30 +32,30 @@
                             <li class="nav-item">
                                 <a class="nav-link text-dark" asp-area="" asp-controller="Account" asp-action="Tokens">Tokens</a>
                             </li>
+                            <li class="nav-item">
+                                <a class="nav-link text-dark" asp-area="" asp-controller="Account" asp-action="AccountRegistry">Account Registry</a>
+                            </li>
                         }
                     </ul>
                     <ul class="navbar-nav">
                         @if (User.Identity?.IsAuthenticated == true)
                         {
-                            var activeId = AccountSwitcher.GetActiveUserId(Context);
-                            var allAccounts = AccountSwitcher.GetAllAccounts(Context);
-                            var activeAccount = allAccounts.FirstOrDefault(a => a.UserId == activeId);
-                            var otherAccounts = allAccounts
-                                .Where(a => a.UserId != activeId)
-                                .OrderByDescending(a => a.AddedAt)
-                                .ToList();
+                            var activePid    = CookieService.GetActivePersonId(Context);
+                            var registry     = CookieService.GetRegistry(Context);
+                            var activeEntry  = registry.FirstOrDefault(e => e.PersonId == activePid);
+                            var otherEntries = registry.Where(e => e.PersonId != activePid).ToList();
 
                             <li class="nav-item dropdown">
                                 <a class="nav-link dropdown-toggle d-flex align-items-center gap-2"
                                    href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                                    @if (!string.IsNullOrEmpty(activeAccount?.Picture))
+                                    @if (!string.IsNullOrEmpty(activeEntry?.ImageUrl))
                                     {
-                                        <img src="@activeAccount.Picture" class="account-avatar" alt="avatar" />
+                                        <img src="@activeEntry.ImageUrl" class="account-avatar" alt="avatar" />
                                     }
                                     else
                                     {
-                                        var initial = activeAccount?.Name?.Length > 0
-                                            ? activeAccount.Name[0].ToString().ToUpperInvariant()
+                                        var initial = activeEntry?.Name?.Length > 0
+                                            ? activeEntry.Name[0].ToString().ToUpperInvariant()
                                             : "?";
                                         <span class="account-avatar account-avatar-initials">@initial</span>
                                     }
@@ -66,32 +66,32 @@
                                     @* Active account header *@
                                     <li class="px-3 py-2 border-bottom">
                                         <div class="d-flex align-items-center gap-2">
-                                            @if (!string.IsNullOrEmpty(activeAccount?.Picture))
+                                            @if (!string.IsNullOrEmpty(activeEntry?.ImageUrl))
                                             {
-                                                <img src="@activeAccount.Picture" class="account-avatar" alt="avatar" />
+                                                <img src="@activeEntry.ImageUrl" class="account-avatar" alt="avatar" />
                                             }
                                             else
                                             {
-                                                var initial = activeAccount?.Name?.Length > 0
-                                                    ? activeAccount.Name[0].ToString().ToUpperInvariant()
+                                                var initial = activeEntry?.Name?.Length > 0
+                                                    ? activeEntry.Name[0].ToString().ToUpperInvariant()
                                                     : "?";
                                                 <span class="account-avatar account-avatar-initials">@initial</span>
                                             }
                                             <div class="flex-grow-1 overflow-hidden">
-                                                <div class="fw-semibold small text-truncate">@activeAccount?.Name</div>
-                                                <div class="text-muted small text-truncate">@activeAccount?.Email</div>
+                                                <div class="fw-semibold small text-truncate">@activeEntry?.Name</div>
+                                                <div class="text-muted small text-truncate">@activeEntry?.Email</div>
                                             </div>
                                             <span class="text-success ms-1" title="Active account">&#10003;</span>
                                         </div>
                                     </li>
 
-                                    @foreach (var acct in otherAccounts)
+                                    @foreach (var acct in otherEntries)
                                     {
                                         <li class="px-3 py-2 border-bottom">
                                             <div class="d-flex align-items-center gap-2">
-                                                @if (!string.IsNullOrEmpty(acct.Picture))
+                                                @if (!string.IsNullOrEmpty(acct.ImageUrl))
                                                 {
-                                                    <img src="@acct.Picture" class="account-avatar" alt="avatar" />
+                                                    <img src="@acct.ImageUrl" class="account-avatar" alt="avatar" />
                                                 }
                                                 else
                                                 {
@@ -106,11 +106,11 @@
                                                 </div>
                                                 <div class="d-flex gap-1 ms-1">
                                                     <a asp-controller="Account" asp-action="SwitchAccount"
-                                                       asp-route-userId="@acct.UserId"
+                                                       asp-route-personId="@acct.PersonId"
                                                        class="btn btn-sm btn-outline-secondary">Switch</a>
                                                     <form asp-controller="Account" asp-action="RemoveAccount"
                                                           method="post" class="d-inline" asp-antiforgery="true">
-                                                        <input type="hidden" name="userId" value="@acct.UserId" />
+                                                        <input type="hidden" name="personId" value="@acct.PersonId" />
                                                         <button type="submit" class="btn btn-sm btn-outline-danger"
                                                                 title="Remove account">&#x2715;</button>
                                                     </form>
@@ -119,7 +119,7 @@
                                         </li>
                                     }
 
-                                    @if (allAccounts.Count < 5)
+                                    @if (registry.Count < 5)
                                     {
                                         <li>
                                             <a class="dropdown-item" asp-controller="Account" asp-action="AddAccount">

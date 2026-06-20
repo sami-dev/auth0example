@@ -7,32 +7,28 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
 builder.Services.AddControllersWithViews();
-builder.Services.AddScoped<IAccountSwitcherService, AccountSwitcherService>();
+builder.Services.AddScoped<IAccountCookieService, AccountCookieService>();
 
-// Persist Data Protection keys so the sidecar cookie survives app restarts and hot-reloads.
-// Without this, in-memory keys are regenerated on every restart, making existing cookies
-// unreadable and forcing GetAllAccounts to return [] on every request until re-login.
+// Persist Data Protection keys so encrypted cookies survive app restarts and hot-reloads.
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, ".data-protection-keys")))
     .SetApplicationName("Auth0Example");
 
-// Configure Auth0 Authentication
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultAuthenticateScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-    options.DefaultSignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+    options.DefaultSignInScheme       = CookieAuthenticationDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme    = OpenIdConnectDefaults.AuthenticationScheme;
 })
 .AddCookie()
 .AddOpenIdConnect(options =>
 {
-    var auth0Settings = builder.Configuration.GetSection("Auth0");
+    var auth0 = builder.Configuration.GetSection("Auth0");
 
-    options.Authority = $"https://{auth0Settings["Domain"]}";
-    options.ClientId = auth0Settings["ClientId"];
-    options.ClientSecret = auth0Settings["ClientSecret"];
+    options.Authority    = $"https://{auth0["Domain"]}";
+    options.ClientId     = auth0["ClientId"];
+    options.ClientSecret = auth0["ClientSecret"];
     options.ResponseType = OpenIdConnectResponseType.Code;
 
     options.Scope.Clear();
@@ -40,22 +36,16 @@ builder.Services.AddAuthentication(options =>
     options.Scope.Add("profile");
     options.Scope.Add("email");
 
-    options.CallbackPath = "/callback";
-    options.ClaimsIssuer = "Auth0";
-    options.SaveTokens = true;
+    options.CallbackPath  = "/callback";
+    options.ClaimsIssuer  = "Auth0";
+    options.SaveTokens    = true;
 
-    // Force the authorization code to be returned as a query-string GET redirect
-    // (response_mode=query) instead of the default form_post. This is critical for
-    // the account switcher: the sidecar cookie has SameSite=Lax, which browsers
-    // only send on cross-origin top-level GET navigations — not on cross-origin
-    // POSTs. Without this, the existing account list is invisible during the
-    // callback and AddOrUpdateAccount overwrites it with only the new account.
+    // GET redirect (query) keeps SameSite=Lax working for the sidecar cookies
+    // on the cross-origin Auth0 callback.
     options.ResponseMode = OpenIdConnectResponseMode.Query;
 
-    // Keep JWT claim names as-is ("sub", "name", "email", …).
-    // Without this, the OIDC middleware remaps them to long WS-Federation URIs
-    // (e.g. "sub" → ClaimTypes.NameIdentifier), which breaks every lookup that
-    // uses the short JWT name — including AccountSwitcherService.
+    // Preserve JWT claim names as-is (sub, name, email …) instead of mapping
+    // them to long WS-Federation URIs.
     options.MapInboundClaims = false;
 
     options.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
@@ -68,20 +58,13 @@ builder.Services.AddAuthentication(options =>
         OnRemoteFailure = context =>
         {
             context.HandleResponse();
-
             var error = context.Failure?.Message ?? string.Empty;
-            var destination = error.Contains("access_denied")
-                ? "/Account/AccessDenied"
-                : "/Home/Error";
-
-            context.Response.Redirect(destination);
+            context.Response.Redirect(error.Contains("access_denied") ? "/Account/AccessDenied" : "/Home/Error");
             return Task.CompletedTask;
         },
 
         OnRedirectToIdentityProvider = context =>
         {
-            // Auth0 supports prompt=login (not select_account) to force the login
-            // page even when the user already has an active Auth0 session.
             if (context.Properties.Items.ContainsKey("add_account"))
                 context.ProtocolMessage.Prompt = "login";
             return Task.CompletedTask;
@@ -89,51 +72,67 @@ builder.Services.AddAuthentication(options =>
 
         OnTokenValidated = context =>
         {
-            if (context.Principal is not null)
+            if (context.Principal is null) return Task.CompletedTask;
+
+            var cookies = context.HttpContext.RequestServices.GetRequiredService<IAccountCookieService>();
+
+            var sub      = context.Principal.FindFirst("sub")?.Value ?? "";
+            var name     = context.Principal.FindFirst("name")?.Value ?? "";
+            var email    = context.Principal.FindFirst("email")?.Value ?? "";
+            var imageUrl = context.Principal.FindFirst("picture")?.Value;
+            var idToken  = context.TokenEndpointResponse?.IdToken ?? "";
+            var atToken  = context.TokenEndpointResponse?.AccessToken ?? "";
+
+            // Look up the existing PersonId for this sub, or assign a new one.
+            var registry   = cookies.GetRegistry(context.HttpContext);
+            var existing   = registry.FirstOrDefault(e => e.Sub == sub);
+            var personId   = existing?.PersonId ?? Guid.NewGuid().ToString("N");
+
+            // Safety guard: in add-account mode the registry cookie must already be
+            // present in Request.Cookies (SameSite=Lax + GET callback ensures it is).
+            // If it comes back empty despite being in add-account mode, skip writing —
+            // the recovery middleware will merge the new entry on the next same-site
+            // request rather than overwriting the existing registry with a single entry.
+            bool isAddAccount = context.Properties?.Items.ContainsKey("add_account") == true;
+            if (isAddAccount && registry.Count == 0 && existing is null)
             {
-                var switcher = context.HttpContext.RequestServices
-                    .GetRequiredService<IAccountSwitcherService>();
-                var account = AccountInfo.FromClaims(context.Principal.Claims, DateTime.UtcNow);
-
-                // Safety guard: in add-account mode the sidecar cookie must already be in
-                // context.Request.Cookies for GetAllAccounts to see it. If it is absent
-                // (e.g. browser still has an old SameSite=Strict cookie), do NOT call
-                // AddOrUpdateAccount — that would overwrite the existing account list with
-                // only the new account. The recovery middleware will merge the new account
-                // into the existing cookie on the next same-site request instead.
-                bool isAddAccount = context.Properties?.Items.ContainsKey("add_account") == true;
-                var existing = switcher.GetAllAccounts(context.HttpContext);
-
-                if (!isAddAccount || existing.Count > 0)
-                    switcher.AddOrUpdateAccount(context.HttpContext, account);
-
-                // DEBUG: dump all accounts now stored in the sidecar cookie
-                var all = switcher.GetAllAccounts(context.HttpContext);
-                Console.WriteLine($"[AccountSwitcher] OnTokenValidated — {all.Count} account(s) in cookie:");
-                foreach (var a in all)
-                    Console.WriteLine($"  sub={a.UserId}  name={a.Name}  email={a.Email}  addedAt={a.AddedAt:O}");
+                Console.WriteLine("[Cookies] OnTokenValidated — add_account mode but registry not in request; deferring to recovery middleware");
+                return Task.CompletedTask;
             }
+
+            var entry = new AccountRegistryEntry
+            {
+                PersonId  = personId,
+                Sub       = sub,
+                Name      = name,
+                Email     = email,
+                ImageUrl  = imageUrl,
+                Status    = "active",
+                IsCurrent = "yes"   // newly validated login becomes the active account
+            };
+
+            cookies.AddOrUpdateRegistry(context.HttpContext, entry);
+
+            var tokens = new AccountTokens { IdToken = idToken, AccessToken = atToken };
+            cookies.WriteAccountTokens(context.HttpContext, personId, tokens);
+            cookies.WriteAuthToken(context.HttpContext, tokens);
+
+            Console.WriteLine($"[Cookies] OnTokenValidated — wrote 3 cookies for pid={personId}  sub={sub}");
             return Task.CompletedTask;
         },
 
         OnRedirectToIdentityProviderForSignOut = context =>
         {
-            var logoutUri = $"https://{auth0Settings["Domain"]}/v2/logout?client_id={auth0Settings["ClientId"]}";
-
-            var postLogoutUri = context.Properties.RedirectUri;
-            if (!string.IsNullOrEmpty(postLogoutUri))
+            var logoutUri = $"https://{auth0["Domain"]}/v2/logout?client_id={auth0["ClientId"]}";
+            var post = context.Properties.RedirectUri;
+            if (!string.IsNullOrEmpty(post))
             {
-                if (postLogoutUri.StartsWith("/"))
-                {
-                    var request = context.Request;
-                    postLogoutUri = $"{request.Scheme}://{request.Host}{postLogoutUri}";
-                }
-                logoutUri += $"&returnTo={Uri.EscapeDataString(postLogoutUri)}";
+                if (post.StartsWith("/"))
+                    post = $"{context.Request.Scheme}://{context.Request.Host}{post}";
+                logoutUri += $"&returnTo={Uri.EscapeDataString(post)}";
             }
-
             context.Response.Redirect(logoutUri);
             context.HandleResponse();
-
             return Task.CompletedTask;
         }
     };
@@ -141,7 +140,6 @@ builder.Services.AddAuthentication(options =>
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Home/Error");
@@ -150,34 +148,42 @@ if (!app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseRouting();
-
 app.UseAuthentication();
 
-// Ensure the active user always has an entry in the sidecar cookie.
-// This covers users who logged in before the switcher existed, after a server
-// restart that rotated the Data Protection keys, or via a switched session.
+// Recovery middleware: if the authenticated user is missing from the registry
+// (e.g. first request after a key rotation reset the cookies), re-add them from
+// their current claims. Tokens are not available here, so account-token-{pid} is
+// not re-created; the user will need to re-login to restore token cookies.
 app.Use(async (context, next) =>
 {
     if (context.User.Identity?.IsAuthenticated == true)
     {
-        var switcher = context.RequestServices.GetRequiredService<IAccountSwitcherService>();
-        var activeId = context.User.FindFirst("sub")?.Value;
-        if (!string.IsNullOrEmpty(activeId) && switcher.GetAccount(context, activeId) is null)
+        var cookies  = context.RequestServices.GetRequiredService<IAccountCookieService>();
+        var activePid = cookies.GetActivePersonId(context);
+
+        if (activePid is null)
         {
-            var account = AccountInfo.FromClaims(context.User.Claims, DateTime.UtcNow);
-            switcher.AddOrUpdateAccount(context, account);
+            var sub      = context.User.FindFirst("sub")?.Value ?? "";
+            var personId = Guid.NewGuid().ToString("N");
+            var entry = new AccountRegistryEntry
+            {
+                PersonId  = personId,
+                Sub       = sub,
+                Name      = context.User.FindFirst("name")?.Value ?? "",
+                Email     = context.User.FindFirst("email")?.Value ?? "",
+                ImageUrl  = context.User.FindFirst("picture")?.Value,
+                Status    = "active",
+                IsCurrent = "yes"   // recovered user is the currently authenticated user
+            };
+            Console.WriteLine($"[Cookies] Recovery — adding pid={personId}  sub={sub} to registry");
+            cookies.AddOrUpdateRegistry(context, entry);
         }
     }
     await next();
 });
 
 app.UseAuthorization();
-
 app.MapStaticAssets();
-
-app.MapControllerRoute(
-    name: "default",
-    pattern: "{controller=Home}/{action=Index}/{id?}")
-    .WithStaticAssets();
+app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}").WithStaticAssets();
 
 app.Run();
