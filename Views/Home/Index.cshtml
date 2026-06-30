@@ -3,8 +3,12 @@
 
 @{
     ViewData["Title"] = "Home Page";
-    var idpClaim = User.Claims.FirstOrDefault(c => c.Type == "http://schemas.microsoft.com/identity/claims/identityprovider");
-    var idpValue = idpClaim?.Value ?? "Unknown";
+
+    // Extract the domain portion of the logged-in user's email for SSO matching.
+    var userEmail   = User.FindFirst("email")?.Value ?? "";
+    var emailDomain = userEmail.Contains('@')
+        ? userEmail.Split('@')[1].Trim().ToLowerInvariant()
+        : "";
 }
 
 <div class="text-center">
@@ -49,25 +53,43 @@
                     <h5 class="card-title">SSO Applications</h5>
                     <p class="card-text">Access your SSO-enabled applications.</p>
                     @{
-                        var ssoApplicationsSection = Configuration.GetSection("SSOApplications");
-                        var hasApps = false;
-                        foreach (var app in ssoApplicationsSection.GetChildren())
+                        var ssoSection = Configuration.GetSection("SSOApplications");
+                        var hasApps    = false;
+
+                        // Walk every app (e.g. Xpressdocs) → every integration (e.g. CompassOkta).
+                        // Show the app link when the signed-in user's email domain is in
+                        // that integration's EmailDomains list.
+                        foreach (var app in ssoSection.GetChildren())
                         {
                             var appName = app.Key;
-                            var idpUrlSection = app.GetSection(idpValue);
-                            
-                            if (idpUrlSection.Exists())
+
+                            foreach (var integration in app.GetChildren())
                             {
-                                hasApps = true;
-                                var ssoUrl = idpUrlSection.Value;
-                                <a href="@ssoUrl" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary me-2 mb-2">
-                                    @appName
-                                </a>
+                                var url = integration["Url"];
+                                if (string.IsNullOrEmpty(url)) continue;
+
+                                var domains = integration.GetSection("EmailDomains")
+                                    .GetChildren()
+                                    .Select(d => (d.Value ?? "").Trim().ToLowerInvariant())
+                                    .ToList();
+
+                                if (!string.IsNullOrEmpty(emailDomain) && domains.Contains(emailDomain))
+                                {
+                                    hasApps = true;
+                                    <a href="@url" target="_blank" rel="noopener noreferrer"
+                                       class="btn btn-outline-primary me-2 mb-2">
+                                        @appName
+                                    </a>
+                                }
                             }
                         }
+
                         if (!hasApps)
                         {
-                            <p class="text-muted">No SSO applications configured for your IDP.</p>
+                            <p class="text-muted small">
+                                No SSO applications are configured for
+                                @(string.IsNullOrEmpty(emailDomain) ? "your account" : "@" + emailDomain + " accounts") .
+                            </p>
                         }
                     }
                 </div>
