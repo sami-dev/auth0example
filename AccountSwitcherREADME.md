@@ -262,3 +262,149 @@ Replace the right-side `<ul class="navbar-nav">` block with a Bootstrap 5 dropdo
 - **Cookie size**: Each account is ~300–600 bytes encrypted. Practical limit is ~5–6 concurrent accounts before approaching the browser's 4KB per-cookie cap.
 - **Data Protection key rotation**: If the server's Data Protection key ring rotates, the sidecar cookie becomes unreadable. Users remain authenticated (via the standard auth cookie) but the switcher resets — they must re-add other accounts. This is graceful degradation by design.
 - **`prompt=select_account`**: Requires Auth0 Universal Login (New). Classic Universal Login tenants may need `prompt=login` instead (forces full credential re-entry).
+
+---
+
+## SSO Applications and External IdP Session Mismatch
+
+### The Problem
+
+Account switching in this app is **local only** — it swaps ASP.NET Core cookies but does not touch the external IdP (Okta, ADFS, etc.) session. External IdPs maintain their own independent browser session and only remember the **last authenticated user**.
+
+```
+App local switch (A → B)     External IdP session
+─────────────────────────     ──────────────────────
+Active account = B            Okta session = A  ← mismatch
+```
+
+When the user clicks an SSO link to Xpressdocs, the browser is redirected through Auth0 → Okta. Okta uses its own current session (Account A) — not the account active in this app (Account B). The user lands in Xpressdocs as the **wrong person**.
+
+This is a fundamental constraint: the app's cookie-based switcher and the IdP's server-side session are two separate state stores with no automatic synchronisation.
+
+---
+
+### Option 1 — Re-authenticate at the IdP Before Launching the SSO App (Recommended)
+
+Instead of a direct `<a href>` to the Xpressdocs URL, route every SSO link through a server-side endpoint that triggers a fresh OIDC challenge, then redirects to the SSO URL after Auth0/Okta confirms the right user.
+
+```
+User clicks "Xpressdocs"
+  → GET /Account/LaunchSso?app=Xpressdocs
+    → Challenge(prompt=login, login_hint={activeEmail}, redirectUri=/Account/SsoCallback?app=Xpressdocs)
+      → Auth0 → Okta (Okta forces login or fast-tracks the matching session)
+        → /Account/SsoCallback
+          → redirect to Xpressdocs SSO URL
+```
+
+**Implementation sketch:**
+
+```csharp
+// AccountController.cs
+[Authorize]
+public IActionResult LaunchSso(string app)
+{
+    var ssoUrl   = _config[$"SSOApplications:Xpressdocs:{app}:Url"];
+    var email    = User.FindFirst("email")?.Value ?? "";
+    var props    = new AuthenticationProperties
+    {
+        RedirectUri = Url.Action("SsoCallback", new { app })
+    };
+    props.Items["sso_target"] = ssoUrl;
+    props.Items["login_hint"] = email;
+    return Challenge(props, OpenIdConnectDefaults.AuthenticationScheme);
+}
+
+[Authorize]
+public IActionResult SsoCallback(string app)
+{
+    var ssoUrl = HttpContext.AuthenticateAsync()
+                            .Result.Properties?.Items["sso_target"];
+    return Redirect(ssoUrl ?? "/");
+}
+```
+
+```csharp
+// Program.cs — OnRedirectToIdentityProvider
+if (context.Properties.Items.TryGetValue("login_hint", out var hint))
+    context.ProtocolMessage.LoginHint = hint;  // passed to Auth0 → Okta
+```
+
+**Pros:** Okta session is always correct before the SSO app opens. Works with any SAML/OIDC SP.
+
+**Cons:** Every SSO link click triggers a full Auth0 → Okta round-trip (~1–3 seconds). If Okta already has the right session it will be near-instant (no credential re-entry); if not, the user must log in again.
+
+---
+
+### Option 2 — Silent Token Check Before Launch (`prompt=none`)
+
+Before opening the SSO app, attempt a silent OIDC re-authentication (`prompt=none`) using the `id_token_hint` of the active account. If Okta confirms the session matches, proceed. If it fails (wrong user or no session), fall back to Option 1.
+
+```
+Click "Xpressdocs"
+  → Silent check: /authorize?prompt=none&id_token_hint={storedIdToken}
+    → Success (Okta session already matches) → open SSO URL
+    → Failure (login_required / session mismatch) → full re-auth (Option 1)
+```
+
+**Pros:** Fast path when the Okta session already matches (most common case if the user just logged in). Full re-auth only when actually needed.
+
+**Cons:** Requires a hidden iframe or a redirect-and-back for the silent check. `prompt=none` is blocked by some browsers' third-party cookie restrictions (Safari ITP, Chrome Privacy Sandbox). Auth0 must have `prompt=none` enabled on the connection.
+
+---
+
+### Option 3 — Back-Channel Logout + Force Re-Login on Switch
+
+When the user switches accounts in the app, immediately trigger an Auth0/Okta logout of the *previous* account's external session, then perform a fresh login for the *new* account. Effectively turns every local switch into a full OIDC round-trip.
+
+```
+Switch A → B
+  → POST /connect/logout (back-channel, invalidate A's Okta session)
+  → Challenge(login_hint=B_email, prompt=login) to Auth0 → Okta
+  → Normal callback, both accounts updated in registry
+```
+
+**Pros:** Okta session is always exactly in sync with the app's active account. No mismatch is possible.
+
+**Cons:** Highest latency — every account switch requires two network calls (logout + login) plus two Auth0/Okta round-trips. Destroys the "instant local switch" UX benefit. Back-channel logout requires Auth0 OIDC logout endpoint support and correct `post_logout_redirect_uri` configuration.
+
+---
+
+### Option 4 — Accept the Mismatch, Warn the User
+
+For organisations where the Okta session mismatch is acceptable (e.g. internal tooling, single shared Okta tenant), surface the limitation in the UI rather than solving it technically.
+
+Show a banner near SSO links when the app's active account differs from the last Okta-authenticated account:
+
+```
+⚠ The SSO link will open as [account A email] — the last account
+  authenticated through Okta. To open as [account B email], switch
+  to that account and log in again before clicking this link.
+```
+
+**Pros:** Zero engineering cost. Honest about the constraint.
+
+**Cons:** Confusing for end users. Not acceptable if different Okta accounts have different entitlements in the SSO app (e.g. different Xpressdocs tenants).
+
+---
+
+### Option 5 — Separate Browser Profiles per Account
+
+Direct users to use separate browser profiles (Chrome Profiles, Firefox Containers, Edge Profiles) for each external-IdP account. Each profile maintains its own independent Okta session with no cross-contamination.
+
+**Pros:** No code required. Completely reliable isolation.
+
+**Cons:** Not a product solution. Operationally impractical for end users who need to compare data across accounts in the same window.
+
+---
+
+### Recommendation Summary
+
+| Option | Okta session accuracy | UX impact | Implementation effort |
+|---|---|---|---|
+| 1 — Re-auth on SSO launch | ✅ Always correct | One redirect per SSO click | Low |
+| 2 — Silent check + fallback | ✅ Usually instant | Near-zero on fast path | Medium |
+| 3 — Re-auth on every switch | ✅ Always correct | Every switch = full redirect | High |
+| 4 — UI warning only | ⚠ Can mismatch | Banner/tooltip only | Very low |
+| 5 — Separate browser profiles | ✅ Always correct | Operational burden on users | Zero |
+
+**Start with Option 1** (`LaunchSso` redirect endpoint). It guarantees correctness with minimal code, and the extra round-trip is only paid when the user explicitly opens an SSO app — not on every account switch. Add `login_hint` so Okta can fast-track the right session without prompting for credentials when possible.
